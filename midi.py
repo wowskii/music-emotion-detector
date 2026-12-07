@@ -131,6 +131,73 @@ def get_chromagram(path):
 
 
 
+FLAT_TO_SHARP = {'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#'}
+
+
+def detect_key(path, profile='edma'):
+    """Detect the global key of a song with Essentia.
+    Return: (root, mode) such as ('F#', 'minor'), usable as process_audio_file's `key`.
+    """
+    import essentia.standard as es
+
+    audio = es.MonoLoader(filename=path, sampleRate=44100)()
+    # KeyExtractor = framing + spectral peaks + HPCP + Key, run over the whole song.
+    # 'edma' / 'bgate' profiles are tuned for electronic/pop; 'temperley' suits classical.
+    key, scale, strength = es.KeyExtractor(profileType=profile)(audio)
+    key = FLAT_TO_SHARP.get(key, key)
+    print(f"Detected key: {key} {scale} (strength {strength:.2f})")
+    return key, scale
+
+
+def detect_chords_essentia(path, beat_times, key=(None, None)):
+    """Detect one chord per beat interval using Essentia's HPCP + ChordsDetectionBeats.
+    Return: list of {'label', 'start', 'end'} (seconds, labels like 'C:maj', 'A:min').
+    """
+    import essentia
+    import essentia.standard as es
+
+    sr = 44100
+    audio = es.MonoLoader(filename=path, sampleRate=sr)()
+
+    frame_cutter = es.FrameCutter(frameSize=4096, hopSize=2048)
+    window = es.Windowing(type='blackmanharris62')
+    spectrum = es.Spectrum()
+    # Keep only the strongest spectral peaks in the range where harmony lives.
+    peaks = es.SpectralPeaks(orderBy='magnitude', magnitudeThreshold=1e-5,
+                             minFrequency=40, maxFrequency=5000, maxPeaks=100, sampleRate=sr)
+    # HPCP: peaks folded into pitch classes, with harmonic weighting. size=36 gives
+    # 3 bins per semitone, which helps the detector cope with slight mistuning.
+    hpcp = es.HPCP(size=36, referenceFrequency=440, bandPreset=False,
+                   minFrequency=40, maxFrequency=5000, weightType='cosine',
+                   nonLinear=False, windowSize=1.0, sampleRate=sr)
+
+    pool = essentia.Pool()
+    while True:
+        frame = frame_cutter(audio)
+        if len(frame) == 0:
+            break
+        freqs, mags = peaks(spectrum(window(frame)))
+        pool.add('hpcp', hpcp(freqs, mags))
+
+    # ChordsDetectionBeats averages the HPCP between beat "ticks" and matches
+    # each segment against major/minor chord templates.
+    chords, strengths = es.ChordsDetectionBeats(hopSize=2048, sampleRate=sr)(
+        pool['hpcp'], np.asarray(beat_times, dtype=np.float32))
+
+    allowed = set(allowed_chords(*key)) if key != (None, None) else None
+
+    events = []
+    for i, chord in enumerate(chords):
+        if i + 1 >= len(beat_times) or chord == 'N':
+            continue
+        root, quality = (chord[:-1], ':min') if chord.endswith('m') else (chord, ':maj')
+        label = FLAT_TO_SHARP.get(root, root) + quality
+        if allowed is not None and label not in allowed:
+            continue  # drop chords outside the detected key (diatonic filter)
+        events.append({'label': label, 'start': float(beat_times[i]), 'end': float(beat_times[i + 1])})
+    return events
+
+
 def get_beat_info(perc_path, time_signature=(4, 4), bpm=None):
     y, sr = lb.load(perc_path)
     onset_env = lb.onset.onset_strength(y=y, sr=sr)

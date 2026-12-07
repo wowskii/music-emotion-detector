@@ -7,7 +7,7 @@ import spaces
 import gradio as gr
 
 from midi import process_audio_file
-from utilities import NOTE_NAMES
+from utilities import NOTE_NAMES, detect_key
 
 KEY_MODES = ["major", "minor", "harmonic_minor"]
 
@@ -71,6 +71,13 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio):
     return midi_path, player_html
 
 
+def run_key_detection(audio_file):
+    if audio_file is None:
+        raise gr.Error("Please upload an audio file.")
+    root, mode = detect_key(audio_file)
+    return root, mode
+
+
 with gr.Blocks(title="Chord to MIDI Converter") as demo:
     gr.Markdown("# Chord to MIDI Converter")
     gr.Markdown(
@@ -102,6 +109,7 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
         key_mode_input = gr.Dropdown(
             choices=KEY_MODES, label="Mode", value=None,
         )
+        detect_key_button = gr.Button("Detect key", scale=0)
 
     with gr.Row():
         quantize_input = gr.Checkbox(
@@ -115,6 +123,12 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
     convert_button = gr.Button("Convert to MIDI", variant="primary")
     output_file = gr.File(label="Result MIDI file")
     chord_player = gr.HTML(label="Play along with detected chords")
+
+    detect_key_button.click(
+        fn=run_key_detection,
+        inputs=[audio_input],
+        outputs=[key_root_input, key_mode_input],
+    )
 
     convert_button.click(
         fn=run,
