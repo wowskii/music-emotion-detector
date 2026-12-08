@@ -21,7 +21,7 @@ def main():
     args = p.parse_args()
 
     key = (args.key, args.mode) if args.key and args.mode else (None, None)
-    midi_path, events, bars = process_audio_file(
+    midi_path, events, bars, used_key = process_audio_file(
         args.audio_file,
         bpm=args.bpm,
         perc_path=args.drums,
@@ -36,7 +36,7 @@ def main():
             print(event)
     print()
     print("Chords per bar:")
-    print(bars_to_text(bars))
+    print(bars_to_text(bars, key=used_key))
 
 
 if __name__ == "__main__":

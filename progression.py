@@ -1,12 +1,14 @@
 """From chord events to chord progressions.
 
 Step 1: put chords on a bar grid  -> chords_to_bars()
-Step 2: key-relative Roman numerals (TODO)
+Step 2: key-relative Roman numerals -> roman_numeral(), add_numerals()
 Step 3: find repeating progressions (TODO)
 """
 from collections import Counter
 
 import numpy as np
+
+from utilities import NOTE_NAMES, chord_in_key
 
 
 def beat_labels(events, beat_times):
@@ -88,6 +90,44 @@ def chords_to_bars(events, beat_times, beats_per_bar=4, downbeat_offset=None):
     return bars
 
 
+# Step 2: Roman numerals.
+# Degrees are numbered against the PARALLEL MAJOR scale in every key, so a numeral
+# always means the same interval from the tonic: bVII is a whole step below it,
+# whether the song is in major or minor. (Whether the chord belongs to the key is a
+# separate question, answered by chord_in_key.)
+DEGREE_NAMES = ['I', 'bII', 'II', 'bIII', 'III', 'IV', 'bV', 'V', 'bVI', 'VI', 'bVII', 'VII']
+
+# quality -> (lowercase numeral?, suffix)
+NUMERAL_QUALITY = {
+    'maj': (False, ''), 'maj7': (False, 'maj7'), 'normal7': (False, '7'),
+    'min': (True, ''), 'min7': (True, '7'), 'min9': (True, '9'),
+    'dim': (True, '°'),
+}
+
+
+def roman_numeral(label, key):
+    """'E:maj' in F# -> 'bVII', 'C#:min7' in F# -> 'v7', 'B:dim' in C -> 'vii°', 'N' -> 'N'.
+    `key` is the tonic name, e.g. 'F#'."""
+    if label == 'N':
+        return 'N'
+    root, quality = label.split(':')
+    degree = DEGREE_NAMES[(NOTE_NAMES.index(root) - NOTE_NAMES.index(key)) % 12]
+    lower, suffix = NUMERAL_QUALITY[quality]
+    if lower:
+        # lowercase the numeral but keep the flat sign: 'bVII' -> 'bvii'
+        accidental = 'b' if degree.startswith('b') else ''
+        degree = accidental + degree[len(accidental):].lower()
+    return degree + suffix
+
+
+def add_numerals(bars, key, mode):
+    """Add 'numerals' (one per chord) and 'in_key' (all chords diatonic?) to each bar, in place."""
+    for bar in bars:
+        bar['numerals'] = [roman_numeral(c, key) for c in bar['chords']]
+        bar['in_key'] = all(chord_in_key(c, key, mode) for c in bar['chords'])
+    return bars
+
+
 SHORT_QUALITY = {'maj': '', 'min': 'm', 'maj7': 'maj7', 'min7': 'm7',
                  'normal7': '7', 'min9': 'm9', 'dim': 'dim'}
 
@@ -100,11 +140,17 @@ def short_label(label):
     return root + SHORT_QUALITY.get(quality, quality)
 
 
-def bars_to_text(bars, bars_per_line=4):
-    """Lead-sheet style text: | F#m | E | D | C#m7 Bm7 |"""
-    lines = []
+def bars_to_text(bars, bars_per_line=4, key=None):
+    """Lead-sheet style text, with a Roman numeral row under each chord row if the bars have them:
+        2.95s  | E         | D         | C#m7      | Bm7       |
+               | bVII      | bVI       | v7        | iv7       |
+    """
+    lines = [f"Key: {key[0]} {key[1]}"] if key else []
     for i in range(0, len(bars), bars_per_line):
         row = bars[i:i + bars_per_line]
         cells = [' '.join(short_label(c) for c in bar['chords']).ljust(9) for bar in row]
         lines.append(f"{row[0]['start']:7.2f}s  | " + ' | '.join(cells) + ' |')
+        if 'numerals' in row[0]:
+            cells = [' '.join(bar['numerals']).ljust(9) for bar in row]
+            lines.append(' ' * 10 + '| ' + ' | '.join(cells) + ' |')
     return '\n'.join(lines)

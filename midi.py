@@ -3,7 +3,7 @@ import numpy as np
 import librosa as lb
 from midiutil import MIDIFile
 from utilities import *
-from progression import chords_to_bars
+from progression import chords_to_bars, add_numerals
 
 HOP_LENGTH = 512
 
@@ -19,7 +19,8 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
     chord_backend -- 'essentia' (HPCP + ChordsDetectionBeats, maj/min only),
                      'templates' (librosa chroma + 84 chord templates + no-chord + Viterbi),
                      'auto' (essentia when installed, else templates)
-    Return: (midi path, chord events, bars)  -- bars: see progression.chords_to_bars
+    Return: (midi path, chord events, bars, key)
+            bars: see progression.chords_to_bars / add_numerals; key: (root, mode) used for the numerals
     """
     if chord_backend == 'auto':
         chord_backend = 'essentia' if essentia_available() else 'templates'
@@ -64,7 +65,12 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
 
     bars = chords_to_bars(events, beat_times)
 
-    return generate_midi(events, bpm), events, bars
+    # Roman numerals need a key. If the user gave none, detect one for the numerals only
+    # (chord detection above stays unbiased, as before).
+    analysis_key = key if key != (None, None) else detect_key(audio_path)
+    add_numerals(bars, *analysis_key)
+
+    return generate_midi(events, bpm), events, bars, analysis_key
 
 
 def detect_chords_templates(chords_path, key=(None, None)):

@@ -58,7 +58,7 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio, 
     key = (key_root, key_mode) if key_root and key_mode else (None, None)
     bpm_value = float(bpm) if bpm else None
 
-    midi_path, events, bars = process_audio_file(
+    midi_path, events, bars, used_key = process_audio_file(
         audio_file,
         bpm=bpm_value,
         perc_path=drums_file,
@@ -70,7 +70,7 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio, 
 
     player_html = build_chord_player_html(audio_file, events)
 
-    return midi_path, player_html, bars_to_text(bars)
+    return midi_path, player_html, bars_to_text(bars, key=used_key)
 
 
 def run_key_detection(audio_file):
