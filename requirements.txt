@@ -3,3 +3,4 @@ numpy
 MIDIUtil
 gradio
 demucs
+essentia; sys_platform != "win32"

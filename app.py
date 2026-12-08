@@ -6,7 +6,7 @@ import spaces
 
 import gradio as gr
 
-from midi import process_audio_file
+from midi import process_audio_file, CHORD_BACKENDS
 from utilities import NOTE_NAMES, detect_key
 
 KEY_MODES = ["major", "minor", "harmonic_minor"]
@@ -50,7 +50,7 @@ def build_chord_player_html(audio_path, events):
     """
 
 @spaces.GPU
-def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio):
+def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio, chord_backend):
     if audio_file is None:
         raise gr.Error("Please upload an audio file.")
 
@@ -64,6 +64,7 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio):
         key=key,
         use_quantize=quantize,
         separated=not split_audio,
+        chord_backend=chord_backend,
     )
 
     player_html = build_chord_player_html(audio_file, events)
@@ -119,6 +120,10 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
             label="Split audio (separate stems automatically - slower)",
             value=False,
         )
+        chord_backend_input = gr.Dropdown(
+            choices=CHORD_BACKENDS, label="Chord detector", value="auto",
+            info="auto = Essentia when installed, else chroma templates.",
+        )
 
     convert_button = gr.Button("Convert to MIDI", variant="primary")
     output_file = gr.File(label="Result MIDI file")
@@ -140,6 +145,7 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
             key_mode_input,
             quantize_input,
             split_audio_input,
+            chord_backend_input,
         ],
         outputs=[output_file, chord_player],
     )

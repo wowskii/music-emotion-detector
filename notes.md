@@ -23,3 +23,6 @@ when the song key is unsure, add a search option (swiss knife?)
 OKAY been a while, looking for direction. i could
 - replace the current chord classification with Essentia or Madmom, which uses a NN to detect chords that would certainly improve detections
 - start by adding the emotion detector to the hf app. that way you'll get the logic of it down. later, you can use that logic in a tool that listens to live chords and constructs a chord progression from it
+
+
+Its been a while again, all direction is lost, what is the point of doing anything when AI can do it all?

@@ -8,11 +8,10 @@ maj7_template = np.array([1,0,0, 0,1,0, 0,1,0, 0,0,1]) / 4.0
 min_template  = np.array([1,0,0, 1,0,0, 0,1,0, 0,0,0]) / 3.0
 min7_template = np.array([1,0,0, 1,0,0, 0,1,0, 0,1,0]) / 4.0
 normal7_template    = np.array([1,0,0, 0,1,0, 0,1,0, 0,1,0]) / 4.0
-min9_template = np.array([1,1,0, 1,0,0, 0,1,0, 0,1,0]) / 5.0
+min9_template = np.array([1,0,1, 1,0,0, 0,1,0, 0,1,0]) / 5.0  # root, 9th (=2), b3, 5, b7
 dim_template = np.array([1,0,0, 1,0,0, 1,0,0, 0,0,0]) / 3.0
 N_template    = np.array([1,1,1, 1,1,1, 1,1,1, 1,1,1.]) / 12.0
 
-weights = np.zeros((84, 12), dtype=float)
 labels = ['C:maj', 'C#:maj', 'D:maj', 'D#:maj', 'E:maj', 'F:maj',
           'F#:maj', 'G:maj', 'G#:maj', 'A:maj', 'A#:maj', 'B:maj',
           'C:maj7', 'C#:maj7', 'D:maj7', 'D#:maj7', 'E:maj7', 'F:maj7',
@@ -28,7 +27,7 @@ labels = ['C:maj', 'C#:maj', 'D:maj', 'D#:maj', 'E:maj', 'F:maj',
           'C:dim', 'C#:dim', 'D:dim', 'D#:dim', 'E:dim', 'F:dim',
           'F#:dim', 'G:dim', 'G#:dim', 'A:dim', 'A#:dim', 'B:dim',
           'N']
-print(len(labels))
+weights = np.zeros((len(labels), 12), dtype=float)  # 7 chord types x 12 roots + 'N' = 85
 for c in range(12):
     weights[c, :] = np.roll(maj_template, c) # c:maj
     weights[c + 12, :] = np.roll(maj7_template, c)  # c:maj7
@@ -37,7 +36,7 @@ for c in range(12):
     weights[c + 48, :] = np.roll(normal7_template, c)  # c:normal7
     weights[c + 60, :] = np.roll(min9_template, c)  # c:min9
     weights[c + 72, :] = np.roll(dim_template, c)  # c:dim
-weights[83, :] = N_template
+weights[-1, :] = N_template  # 'N' is the last label
 
 
 NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B']
@@ -75,17 +74,23 @@ def allowed_chords(key, mode):
     return allowed_chords
 
 
+SCALES = {'major': MAJOR_SCALE, 'minor': MINOR_SCALE, 'harmonic_minor': HARMONIC_MINOR_SCALE}
+
+
+def chord_in_key(label, key, mode):
+    """True if every note of the chord belongs to the key's scale.
+    e.g. G:normal7 (G B D F) is in C major, G:maj7 (G B D F#) is not."""
+    if label == 'N':
+        return True
+    key_index = NOTE_NAMES.index(key)
+    scale_pcs = {(key_index + step) % 12 for step in SCALES[mode]}
+    return all(NOTE_NAMES.index(n) in scale_pcs for n in chord_notes(label))
+
+
 def key_bias_vector(key, mode, in_key_boost=1.0, out_key_penalty=1e-3):
-    """Returns a vector of length 84, where each element corresponds to a chord. Chords in the key are boosted, while chords out of the key are penalized."""
-    allowed = allowed_chords(key, mode)
-    bias_vector = np.full(84, out_key_penalty)  # Start with all chords penalized
-    for i, lbl in enumerate(labels[:-1]):  # Exclude the 'N' chord
-        base = lbl.split(':')[0] + ':' + lbl.split(':')[1].replace('7', '').replace('9', '')
-        #print(base)
-        if base in allowed:
-            bias_vector[i] = in_key_boost
-    bias_vector[-1] = in_key_boost  # Ensure the 'N' chord is always allowed
-    return bias_vector
+    """Returns a vector with one entry per label, where each element corresponds to a chord. Chords in the key are boosted, while chords out of the key are penalized."""
+    return np.array([in_key_boost if chord_in_key(lbl, key, mode) else out_key_penalty
+                     for lbl in labels])
 
 def process_chroma(chromagram, keep_top=0):
 
@@ -129,8 +134,39 @@ KS_MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.3
 KS_MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 
 
+FLAT_TO_SHARP = {'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#'}
+
+
+def essentia_available():
+    try:
+        import essentia.standard  # noqa: F401  (no Windows wheels: Linux/macOS/WSL only)
+        return True
+    except ImportError:
+        return False
+
+
 def detect_key(path):
-    """Estimates the global key of a song (Krumhansl-Schmuckler). Returns (root, 'major' | 'minor')."""
+    """Estimates the global key of a song. Returns (root, 'major' | 'minor').
+    Uses Essentia when installed, otherwise Krumhansl-Schmuckler on a librosa chroma."""
+    if essentia_available():
+        return detect_key_essentia(path)
+    return detect_key_ks(path)
+
+
+def detect_key_essentia(path, profile='edma'):
+    """KeyExtractor = framing + spectral peaks + HPCP + Key, run over the whole song.
+    'edma' / 'bgate' profiles are tuned for electronic/pop; 'temperley' suits classical."""
+    import essentia.standard as es
+
+    audio = es.MonoLoader(filename=path, sampleRate=44100)()
+    key, scale, strength = es.KeyExtractor(profileType=profile)(audio)
+    key = FLAT_TO_SHARP.get(key, key)
+    print(f"Detected key: {key} {scale} (strength {strength:.2f})")
+    return key, scale
+
+
+def detect_key_ks(path):
+    """Krumhansl-Schmuckler key estimation on a librosa chroma."""
     y, sr = lb.load(path, mono=True)
     y = lb.effects.harmonic(y)
     chroma = lb.feature.chroma_cqt(y=y, sr=sr).mean(axis=1)
@@ -151,7 +187,7 @@ CHORD_INTERVALS = {
     'min': [0, 3, 7],
     'min7': [0, 3, 7, 10],
     'normal7': [0, 4, 7, 10],
-    'min9': [0, 3, 7, 10],
+    'min9': [0, 3, 7, 10, 14],
     'dim': [0, 3, 6],
 }
 

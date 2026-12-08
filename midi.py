@@ -7,14 +7,24 @@ from utilities import *
 HOP_LENGTH = 512
 
 
-def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, None), use_quantize=True, separated=False):
+CHORD_BACKENDS = ['auto', 'essentia', 'templates']
+
+
+def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, None), use_quantize=True, separated=False,
+                       chord_backend='auto'):
     """Exctract the chords from any audio file and convert them to midi
     This function's goal is to handle all the different use cases.
-    
-    Keyword arguments:
-    argument -- description
-    Return: a midi file
+
+    chord_backend -- 'essentia' (HPCP + ChordsDetectionBeats, maj/min only),
+                     'templates' (librosa chroma + 84 chord templates + no-chord + Viterbi),
+                     'auto' (essentia when installed, else templates)
+    Return: (midi path, chord events)
     """
+    if chord_backend == 'auto':
+        chord_backend = 'essentia' if essentia_available() else 'templates'
+    elif chord_backend == 'essentia' and not essentia_available():
+        raise RuntimeError("Essentia is not installed (it has no Windows wheels; use Linux/macOS/WSL).")
+    print(f"Chord backend: {chord_backend}")
 
     if bpm == 0:
         bpm = None
@@ -40,10 +50,26 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
         bpm = detected_bpm
         print(f"Found BPM: {bpm}")
 
+    if chord_backend == 'essentia':
+        events = detect_chords_essentia(chords_path, beat_times, key=key)
+    else:
+        events = detect_chords_templates(chords_path, key=key)
 
+    if use_quantize:
+        print("Quantizing...")
+        # Quantize against detected beat timestamps, not chromagram frame times.
+        # The resulting start_index/end_index values are exact MIDI beat indices.
+        events = quantize_chord_events(events, beat_times)
+
+    return generate_midi(events, bpm), events
+
+
+def detect_chords_templates(chords_path, key=(None, None)):
+    """Template matching on a librosa chroma, smoothed with Viterbi.
+    Return: list of {'label', 'start', 'end'} (seconds)."""
     chroma, times = get_chromagram(chords_path)
     print("Got chromagram")
-    trans = lb.sequence.transition_loop(84, 0.5)
+    trans = lb.sequence.transition_loop(len(labels), 0.5)
 
     #detect chords keyless
     probs = np.exp(weights.dot(chroma))
@@ -61,15 +87,7 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
     path_indices = lb.sequence.viterbi_discriminative(probs, trans)
     chord_labels = [labels[i] for i in path_indices]
 
-    events = group_chord_labels_into_events(chord_labels, times)
-
-    if use_quantize:
-        print("Quantizing...")
-        # Quantize against detected beat timestamps, not chromagram frame times.
-        # The resulting start_index/end_index values are exact MIDI beat indices.
-        events = quantize_chord_events(events, beat_times)
-
-    return generate_midi(events, bpm), events
+    return group_chord_labels_into_events(chord_labels, times)
 
 
 
@@ -131,24 +149,6 @@ def get_chromagram(path):
 
 
 
-FLAT_TO_SHARP = {'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#'}
-
-
-def detect_key(path, profile='edma'):
-    """Detect the global key of a song with Essentia.
-    Return: (root, mode) such as ('F#', 'minor'), usable as process_audio_file's `key`.
-    """
-    import essentia.standard as es
-
-    audio = es.MonoLoader(filename=path, sampleRate=44100)()
-    # KeyExtractor = framing + spectral peaks + HPCP + Key, run over the whole song.
-    # 'edma' / 'bgate' profiles are tuned for electronic/pop; 'temperley' suits classical.
-    key, scale, strength = es.KeyExtractor(profileType=profile)(audio)
-    key = FLAT_TO_SHARP.get(key, key)
-    print(f"Detected key: {key} {scale} (strength {strength:.2f})")
-    return key, scale
-
-
 def detect_chords_essentia(path, beat_times, key=(None, None)):
     """Detect one chord per beat interval using Essentia's HPCP + ChordsDetectionBeats.
     Return: list of {'label', 'start', 'end'} (seconds, labels like 'C:maj', 'A:min').
@@ -184,17 +184,26 @@ def detect_chords_essentia(path, beat_times, key=(None, None)):
     chords, strengths = es.ChordsDetectionBeats(hopSize=2048, sampleRate=sr)(
         pool['hpcp'], np.asarray(beat_times, dtype=np.float32))
 
-    allowed = set(allowed_chords(*key)) if key != (None, None) else None
+    use_key = key != (None, None)
 
     events = []
     for i, chord in enumerate(chords):
-        if i + 1 >= len(beat_times) or chord == 'N':
-            continue
-        root, quality = (chord[:-1], ':min') if chord.endswith('m') else (chord, ':maj')
-        label = FLAT_TO_SHARP.get(root, root) + quality
-        if allowed is not None and label not in allowed:
-            continue  # drop chords outside the detected key (diatonic filter)
-        events.append({'label': label, 'start': float(beat_times[i]), 'end': float(beat_times[i + 1])})
+        if i + 1 >= len(beat_times):
+            break
+        start, end = float(beat_times[i]), float(beat_times[i + 1])
+        if chord == 'N':
+            label = 'N'
+        else:
+            root, quality = (chord[:-1], ':min') if chord.endswith('m') else (chord, ':maj')
+            label = FLAT_TO_SHARP.get(root, root) + quality
+        if use_key and not chord_in_key(label, *key) and events:
+            # Out-of-key detection: treat it as noise and hold the previous chord,
+            # rather than leaving a hole in the progression.
+            label = events[-1]['label']
+        if events and events[-1]['label'] == label:
+            events[-1]['end'] = end  # same chord as previous beat: extend it
+        else:
+            events.append({'label': label, 'start': start, 'end': end})
     return events
 
 
