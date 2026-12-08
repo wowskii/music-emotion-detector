@@ -7,6 +7,7 @@ import spaces
 import gradio as gr
 
 from midi import process_audio_file, CHORD_BACKENDS
+from progression import bars_to_text
 from utilities import NOTE_NAMES, detect_key
 
 KEY_MODES = ["major", "minor", "harmonic_minor"]
@@ -57,7 +58,7 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio, 
     key = (key_root, key_mode) if key_root and key_mode else (None, None)
     bpm_value = float(bpm) if bpm else None
 
-    midi_path, events = process_audio_file(
+    midi_path, events, bars = process_audio_file(
         audio_file,
         bpm=bpm_value,
         perc_path=drums_file,
@@ -69,7 +70,7 @@ def run(audio_file, drums_file, bpm, key_root, key_mode, quantize, split_audio, 
 
     player_html = build_chord_player_html(audio_file, events)
 
-    return midi_path, player_html
+    return midi_path, player_html, bars_to_text(bars)
 
 
 def run_key_detection(audio_file):
@@ -128,6 +129,7 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
     convert_button = gr.Button("Convert to MIDI", variant="primary")
     output_file = gr.File(label="Result MIDI file")
     chord_player = gr.HTML(label="Play along with detected chords")
+    bars_output = gr.Code(label="Chords per bar", language=None, interactive=False)
 
     detect_key_button.click(
         fn=run_key_detection,
@@ -147,7 +149,7 @@ with gr.Blocks(title="Chord to MIDI Converter") as demo:
             split_audio_input,
             chord_backend_input,
         ],
-        outputs=[output_file, chord_player],
+        outputs=[output_file, chord_player, bars_output],
     )
 
 

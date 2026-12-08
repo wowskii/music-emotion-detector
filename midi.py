@@ -3,6 +3,7 @@ import numpy as np
 import librosa as lb
 from midiutil import MIDIFile
 from utilities import *
+from progression import chords_to_bars
 
 HOP_LENGTH = 512
 
@@ -18,7 +19,7 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
     chord_backend -- 'essentia' (HPCP + ChordsDetectionBeats, maj/min only),
                      'templates' (librosa chroma + 84 chord templates + no-chord + Viterbi),
                      'auto' (essentia when installed, else templates)
-    Return: (midi path, chord events)
+    Return: (midi path, chord events, bars)  -- bars: see progression.chords_to_bars
     """
     if chord_backend == 'auto':
         chord_backend = 'essentia' if essentia_available() else 'templates'
@@ -61,7 +62,9 @@ def process_audio_file(audio_path: str, bpm=None, perc_path=None, key=(None, Non
         # The resulting start_index/end_index values are exact MIDI beat indices.
         events = quantize_chord_events(events, beat_times)
 
-    return generate_midi(events, bpm), events
+    bars = chords_to_bars(events, beat_times)
+
+    return generate_midi(events, bpm), events, bars
 
 
 def detect_chords_templates(chords_path, key=(None, None)):
