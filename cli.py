@@ -1,6 +1,6 @@
 import argparse
 
-from midi import process_audio_file, CHORD_BACKENDS
+from midi import process_audio_file
 from progression import bars_to_text
 from utilities import NOTE_NAMES
 
@@ -17,7 +17,6 @@ def main():
     p.add_argument("--no-quantize", action="store_true")
     p.add_argument("--split-audio", action="store_true", help="separate stems (slower)")
     p.add_argument("--events", action="store_true", help="also print raw chord events")
-    p.add_argument("--chords", choices=CHORD_BACKENDS, default="auto", help="chord detector backend")
     args = p.parse_args()
 
     key = (args.key, args.mode) if args.key and args.mode else (None, None)
@@ -28,7 +27,6 @@ def main():
         key=key,
         use_quantize=not args.no_quantize,
         separated=not args.split_audio,
-        chord_backend=args.chords,
     )
     print(f"MIDI written to: {midi_path}")
     if args.events:

@@ -134,39 +134,8 @@ KS_MAJOR_PROFILE = np.array([6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.3
 KS_MINOR_PROFILE = np.array([6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17])
 
 
-FLAT_TO_SHARP = {'Db': 'C#', 'Eb': 'D#', 'Gb': 'F#', 'Ab': 'G#', 'Bb': 'A#'}
-
-
-def essentia_available():
-    try:
-        import essentia.standard  # noqa: F401  (no Windows wheels: Linux/macOS/WSL only)
-        return True
-    except ImportError:
-        return False
-
-
 def detect_key(path):
-    """Estimates the global key of a song. Returns (root, 'major' | 'minor').
-    Uses Essentia when installed, otherwise Krumhansl-Schmuckler on a librosa chroma."""
-    if essentia_available():
-        return detect_key_essentia(path)
-    return detect_key_ks(path)
-
-
-def detect_key_essentia(path, profile='edma'):
-    """KeyExtractor = framing + spectral peaks + HPCP + Key, run over the whole song.
-    'edma' / 'bgate' profiles are tuned for electronic/pop; 'temperley' suits classical."""
-    import essentia.standard as es
-
-    audio = es.MonoLoader(filename=path, sampleRate=44100)()
-    key, scale, strength = es.KeyExtractor(profileType=profile)(audio)
-    key = FLAT_TO_SHARP.get(key, key)
-    print(f"Detected key: {key} {scale} (strength {strength:.2f})")
-    return key, scale
-
-
-def detect_key_ks(path):
-    """Krumhansl-Schmuckler key estimation on a librosa chroma."""
+    """Krumhansl-Schmuckler key estimation on a librosa chroma. Returns (root, 'major' | 'minor')."""
     y, sr = lb.load(path, mono=True)
     y = lb.effects.harmonic(y)
     chroma = lb.feature.chroma_cqt(y=y, sr=sr).mean(axis=1)
